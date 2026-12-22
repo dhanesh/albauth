@@ -138,7 +138,7 @@ func TestBackgroundUpdatesSkipABusyDomain(t *testing.T) {
 			m := NewManager(ManagerOptions{Store: store, Log: &capturingLogger{},
 				Now: func() time.Time { return now }, LockDir: t.TempDir()})
 			hold(t, m)
-			m.Remember(loginDomain(), "api.example.com", nil)
+			m.Remember(loginDomain(), "api.example.com", &session.Session{}, nil)
 			m.Touch(loginDomain())
 			for _, l := range m.log.(*capturingLogger).lines {
 				if strings.Contains(l, "could not") {

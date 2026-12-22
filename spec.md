@@ -288,7 +288,10 @@ response that sets no session-family cookie, or sets one identical to the
 stored cookie, does not touch the store. The response that triggers a re-login
 is never taken into the store, so a proxy clearing its cookie on the way to the
 identity provider cannot make the re-login mistake the change for a concurrent
-login. A failure to store the update is logged to stderr and the request still
+login. Nor is a response whose request was sent with a session from a different
+login than the one stored now (a different `acquired_at`): after a logout and a
+new login, a response still on its way must not put the earlier login's cookie
+into the new session. A failure to store the update is logged to stderr and the request still
 returns its result: the old session stays in place for as long as the proxy
 accepts it. The application cookie jar still refuses session-family cookies,
 so each is sent once, from the store, and `Set-Cookie` is still stripped from

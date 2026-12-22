@@ -59,7 +59,7 @@ type Authenticator interface {
 	Ensure(ctx context.Context, d *config.Domain) (*session.Session, error)
 	Refresh(ctx context.Context, d *config.Domain, stale *session.Session) (*session.Session, error)
 	// Remember stores the session cookies a proxy reissued on a response.
-	Remember(d *config.Domain, host string, set []*http.Cookie)
+	Remember(d *config.Domain, host string, used *session.Session, set []*http.Cookie)
 	// Current returns the domain's stored session, or nil after a logout.
 	Current(domainName string) (*session.Session, error)
 	// Touch records that the domain's session was just used successfully.
@@ -131,7 +131,7 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 
 	unauthenticated, reason := auth.IsUnauthenticated(d, httpReq, resp)
 	if !unauthenticated {
-		c.accepted(d, httpReq, resp)
+		c.accepted(d, s, httpReq, resp)
 		return c.render(d.Name, s, resp, true, false), nil
 	}
 	if reason == auth.ReasonUnauthorized && d.SessionCheckPath != "" {
@@ -139,7 +139,7 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 		// return if the application turns out to be the one refusing.
 		if held, ok := c.hold(resp); ok {
 			if c.sessionAccepted(ctx, d, s) {
-				c.accepted(d, httpReq, held)
+				c.accepted(d, s, httpReq, held)
 				return c.render(d.Name, s, held, true, false), nil
 			}
 			resp = held
@@ -175,7 +175,7 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 			"domain %q is still unauthenticated after one re-login and retry (first: %s, second: %s)",
 			d.Name, reason, secondReason)
 	}
-	c.accepted(d, httpReq, resp)
+	c.accepted(d, refreshed, httpReq, resp)
 	return c.render(d.Name, refreshed, resp, true, true), nil
 }
 
@@ -190,11 +190,11 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 // or set family cookies of its own, and a store changed underneath the
 // re-login would look like a concurrent login had already replaced the
 // session. A response with no session-family cookie never touches the store.
-func (c *Client) remember(d *config.Domain, httpReq *http.Request, resp *http.Response) {
+func (c *Client) remember(d *config.Domain, used *session.Session, httpReq *http.Request, resp *http.Response) {
 	set := resp.Cookies()
 	for _, ck := range set {
 		if session.InFamily(ck.Name, d.CookieNamePrefix) {
-			c.auth.Remember(d, httpReq.URL.Hostname(), set)
+			c.auth.Remember(d, httpReq.URL.Hostname(), used, set)
 			return
 		}
 	}
@@ -202,8 +202,8 @@ func (c *Client) remember(d *config.Domain, httpReq *http.Request, resp *http.Re
 
 // accepted handles a response judged authenticated before it is rendered:
 // it keeps any session cookie the proxy reissued and records the use.
-func (c *Client) accepted(d *config.Domain, httpReq *http.Request, resp *http.Response) {
-	c.remember(d, httpReq, resp)
+func (c *Client) accepted(d *config.Domain, used *session.Session, httpReq *http.Request, resp *http.Response) {
+	c.remember(d, used, httpReq, resp)
 	c.auth.Touch(d)
 }
 
@@ -236,7 +236,7 @@ func (c *Client) sessionAccepted(ctx context.Context, d *config.Domain, s *sessi
 	if accepted {
 		// oauth2-proxy refreshes its cookie on /oauth2/auth as on any other
 		// path, so a refresh handed out here is kept like any other.
-		c.remember(d, checkReq, resp)
+		c.remember(d, s, checkReq, resp)
 	}
 	return accepted
 }

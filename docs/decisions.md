@@ -41,3 +41,16 @@ each MCP client coping with very large results.
   made parallel downloads refuse each other although some would fit.
 - Once a status has arrived, it is always returned, even if the body breaks off.
 - CI tests the file handling on Windows, which nothing had run before.
+
+## 2026-12-22 — A response from an earlier login no longer changes the session
+
+**Decided by the maintainer.** Fix the bug the audit found in the session
+refresh, on its own branch.
+
+**Decided during the work, reversible:**
+
+- Two sessions count as the same login when their `acquired_at` is equal. A
+  refresh keeps that time and a login or import sets a new one. Comparing
+  cookie values instead would drop a second refresh from a request sent at the
+  same time as the first. To undo: the check in `Remember`,
+  `internal/auth/remember.go`.
