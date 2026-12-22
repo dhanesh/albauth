@@ -36,14 +36,24 @@ func TryLock(path string) (*Lock, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("open lock %s: %w", path, err)
 	}
-	if err := lock(file); err != nil {
+	if ok, err := TryLockFile(file); !ok {
 		_ = file.Close()
-		if errors.Is(err, errBusy) {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("lock %s: %w", path, err)
+		return nil, false, err
 	}
 	return &Lock{file: file}, true, nil
+}
+
+// TryLockFile is TryLock for a file the caller has opened, for writing. Closing
+// the file releases the lock.
+func TryLockFile(file *os.File) (bool, error) {
+	err := lock(file)
+	if errors.Is(err, errBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock %s: %w", file.Name(), err)
+	}
+	return true, nil
 }
 
 // Acquire waits for the lock at path until ctx is done. A ctx that ends first

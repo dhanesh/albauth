@@ -48,6 +48,10 @@ type Deps struct {
 	// state directory.
 	ClearBrowserProfile func(domainName string) error
 
+	// ForgetResponses deletes the responses saved for a domain. Nil means none
+	// are ever saved.
+	ForgetResponses func(domainName string) error
+
 	// Probe asks an unconfigured host whether it sits behind a login, for the
 	// unknown_domain suggestion. Nil means unconfigured hosts are not probed.
 	Probe discover.Detector
@@ -262,14 +266,20 @@ func (d *Deps) authLogout(args map[string]any) (any, error) {
 	if d.Client != nil {
 		d.Client.ForgetCookies(domain.Name)
 	}
+	// One failure must not keep the other from being deleted.
+	var responsesErr, profileErr error
+	if d.ForgetResponses != nil {
+		responsesErr = d.ForgetResponses(domain.Name)
+	}
 	cleared := false
 	if clearProfile && d.ClearBrowserProfile != nil {
-		if err := d.ClearBrowserProfile(domain.Name); err != nil {
-			return nil, auth.Wrap(err, auth.CodeStorageUnavailable,
-				"remove the browser profile directory by hand",
-				"could not clear browser profile for %q: %v", domain.Name, err)
-		}
-		cleared = true
+		profileErr = d.ClearBrowserProfile(domain.Name)
+		cleared = profileErr == nil
+	}
+	if err := errors.Join(responsesErr, profileErr); err != nil {
+		return nil, auth.Wrap(err, auth.CodeStorageUnavailable,
+			"the session is deleted; remove what the message names by hand",
+			"could not delete everything kept for %q: %v", domain.Name, err)
 	}
 	return &LogoutResult{Domain: domain.Name, Authenticated: false, BrowserProfileCleared: cleared}, nil
 }

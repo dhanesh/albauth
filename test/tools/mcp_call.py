@@ -47,6 +47,16 @@ def call(binary: str, tool: str, arguments: dict) -> dict:
     return {"error": {"message": "no response from albauth serve", "stderr": err[-400:]}}
 
 
+def saved(body: dict) -> str:
+    """Describe the file an oversized response was saved to, if there is one."""
+    if "body_file_error" in body:
+        return f" file_error={body['body_file_error']}"
+    if "body_file" not in body:
+        return ""
+    size = os.path.getsize(body["body_file"])
+    return f" file={'whole' if size == body['total_bytes'] else 'SHORT'} bytes={size}"
+
+
 def main() -> int:
     binary, tool = sys.argv[1], sys.argv[2]
     arguments = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
@@ -69,7 +79,8 @@ def main() -> int:
         print(f"status={body['status']} "
               f"type={body.get('headers', {}).get('content-type', '-').split(';')[0]} "
               f"relogin={body.get('relogin_performed')} "
-              f"base64={body.get('body_base64', False)}")
+              f"base64={body.get('body_base64', False)}"
+              + saved(body))
     else:
         print(json.dumps(body)[:300])
     return 0

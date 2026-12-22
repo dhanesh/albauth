@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -310,8 +311,38 @@ func TestUpstreamErrorStatusIsReturnedAsAResult(t *testing.T) {
 	}
 }
 
-func TestResponseTruncation(t *testing.T) {
-	e := newEnv(t, "max_response_bytes = 64\n")
+// A 9 MB response once came back as 1 MiB of broken JSON with the rest thrown
+// away. The whole of it has to be reachable, and gone again after a logout.
+func TestOversizedResponseIsSavedWhole(t *testing.T) {
+	e := newEnv(t, "")
+	e.authenticate("oversized")
+	payload := "[" + strings.Repeat(`{"id":1,"name":"abcdefgh"},`, 340_000) + `{"id":2}]`
+	e.alb.Handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}
+	c := e.serve()
+
+	var resp httpResponse
+	c.callToolJSON("http_request", map[string]any{"url": "/v1/big", "domain": "internal-api"}, &resp)
+	if !resp.Truncated || resp.TotalBytes != int64(len(payload)) || len(resp.Body) > 8192 {
+		t.Fatalf("truncated=%v total=%d inline=%d error=%q",
+			resp.Truncated, resp.TotalBytes, len(resp.Body), resp.BodyFileError)
+	}
+	saved, err := os.ReadFile(resp.BodyFile)
+	if err != nil || string(saved) != payload {
+		t.Fatalf("saved %d bytes of %d (%v)", len(saved), len(payload), err)
+	}
+
+	var out map[string]any
+	c.callToolJSON("auth_logout", map[string]any{"domain": "internal-api"}, &out)
+	if _, err := os.Stat(resp.BodyFile); !os.IsNotExist(err) {
+		t.Fatal("the saved response survived a logout")
+	}
+}
+
+func TestResponseTruncationWithSavingOff(t *testing.T) {
+	e := newEnv(t, "max_response_bytes = 64\nmax_saved_response_bytes = 0\n")
 	e.authenticate("truncation")
 	e.alb.Handler = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -321,11 +352,28 @@ func TestResponseTruncation(t *testing.T) {
 
 	var resp httpResponse
 	c.callToolJSON("http_request", map[string]any{"url": "/v1/big", "domain": "internal-api"}, &resp)
-	if !resp.Truncated {
-		t.Fatalf("response = %+v, want truncated", resp)
+	if !resp.Truncated || resp.BodyFile != "" || resp.TotalBytes != 5000 {
+		t.Fatalf("response = %+v, want truncated and not saved", resp)
 	}
 	if !strings.Contains(resp.Body, "[truncated: 5000 bytes total]") {
 		t.Fatalf("body tail = %q", resp.Body[max(0, len(resp.Body)-60):])
+	}
+}
+
+func TestZeroMeansNoInlineLimit(t *testing.T) {
+	e := newEnv(t, "max_response_bytes = 0\n")
+	e.authenticate("unlimited")
+	payload := strings.Repeat("z", 2<<20)
+	e.alb.Handler = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}
+	c := e.serve()
+
+	var resp httpResponse
+	c.callToolJSON("http_request", map[string]any{"url": "/v1/big", "domain": "internal-api"}, &resp)
+	if resp.Truncated || resp.Body != payload {
+		t.Fatalf("truncated=%v length=%d, want all %d bytes inline", resp.Truncated, len(resp.Body), len(payload))
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"albauth/internal/httpx"
 	"albauth/internal/logx"
 	"albauth/internal/mcpserver"
+	"albauth/internal/respfile"
 	"albauth/internal/session"
 )
 
@@ -275,6 +276,15 @@ func (a *app) serve(ctx context.Context) error {
 		rt.log.Warn("no domains configured yet: add one with "+
 			"`albauth config add-domain <name> --base-url <url>` (config: %s)", rt.cfg.Path)
 	}
+	// CleanEvery always cleans once before it looks at the context, and serve
+	// waits for it, so even a short-lived server removes what has expired.
+	cleanCtx, stop := context.WithCancel(ctx)
+	cleaned := make(chan struct{})
+	go func() {
+		defer close(cleaned)
+		rt.responses.CleanEvery(cleanCtx, time.Hour)
+	}()
+	defer func() { stop(); <-cleaned }()
 	return mcpserver.Serve(ctx, mcpserver.New(rt.deps, a.env.Version), a.env.Stdin, a.env.Stdout)
 }
 
@@ -390,13 +400,15 @@ func (a *app) authLogout(args []string) error {
 	}
 	rt.deps.Client.ForgetCookies(domain.Name)
 	fmt.Fprintf(a.env.Stdout, "%s: session deleted\n", domain.Name)
+	// One failure must not keep the other from being deleted.
+	err = rt.forgetResponses(domain.Name)
 	if *clearProfile {
-		if err := rt.clearProfile(domain.Name); err != nil {
-			return err
+		if profileErr := rt.clearProfile(domain.Name); profileErr != nil {
+			return errors.Join(err, profileErr)
 		}
 		fmt.Fprintf(a.env.Stdout, "%s: browser profile deleted\n", domain.Name)
 	}
-	return nil
+	return err
 }
 
 func (a *app) authImport(args []string) error {
@@ -435,12 +447,13 @@ func expiryText(t time.Time) string {
 
 // runtime bundles everything a command needs once the config is loaded.
 type runtime struct {
-	cfg      *config.Config
-	log      *logx.Logger
-	store    session.Store
-	mgr      *auth.Manager
-	deps     *mcpserver.Deps
-	stateDir string
+	cfg       *config.Config
+	log       *logx.Logger
+	store     session.Store
+	mgr       *auth.Manager
+	deps      *mcpserver.Deps
+	responses *respfile.Store
+	stateDir  string
 }
 
 func (r *runtime) domain(name string) (*config.Domain, error) {
@@ -452,6 +465,13 @@ func (r *runtime) domain(name string) (*config.Domain, error) {
 			name, strings.Join(r.cfg.DomainNames(), ", "))
 	}
 	return d, nil
+}
+
+func (r *runtime) forgetResponses(domainName string) error {
+	if err := r.responses.Forget(domainName); err != nil {
+		return fmt.Errorf("delete saved responses: %w", err)
+	}
+	return nil
 }
 
 func (r *runtime) clearProfile(domainName string) error {
@@ -516,13 +536,22 @@ func (a *app) buildWith(load func(string) (*config.Config, error)) (*runtime, er
 		LockDir: filepath.Join(stateDir, "locks"),
 	})
 
-	rt := &runtime{cfg: cfg, log: log, store: store, mgr: mgr, stateDir: stateDir}
+	// Built even when saving is off, so responses saved before it was turned
+	// off still expire and still go at logout.
+	responses := respfile.New(filepath.Join(stateDir, "responses"), cfg.Settings.MaxSavedResponseBytes, a.env.Now)
+	client := httpx.NewClient(mgr, cfg.Settings.MaxResponseBytes)
+	if cfg.Settings.MaxSavedResponseBytes > 0 {
+		client.SaveOversized(responses)
+	}
+
+	rt := &runtime{cfg: cfg, log: log, store: store, mgr: mgr, responses: responses, stateDir: stateDir}
 	rt.deps = &mcpserver.Deps{
 		Config:              cfg,
 		Auth:                mgr,
-		Client:              httpx.NewClient(mgr, cfg.Settings.MaxResponseBytes),
+		Client:              client,
 		Now:                 a.env.Now,
 		ClearBrowserProfile: rt.clearProfile,
+		ForgetResponses:     rt.forgetResponses,
 		Probe:               discover.DetectIDPHost,
 		AddCookiePrefix:     log.AddCookiePrefix,
 	}

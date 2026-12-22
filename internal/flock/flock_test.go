@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -15,7 +16,7 @@ func TestTryLockExcludesASecondHolder(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("first TryLock = %v, %v", ok, err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("lock file = %v, %v; want mode 0600", info, err)
 	}
 	if _, ok, err := TryLock(path); err != nil || ok {
@@ -81,5 +82,28 @@ func TestTryLockReportsAFailedLockCall(t *testing.T) {
 	lock = func(*os.File) error { return errors.New("no locks on this filesystem") }
 	if _, ok, err := TryLock(filepath.Join(t.TempDir(), "api.lock")); ok || err == nil {
 		t.Fatalf("TryLock = %v, %v; want the lock error", ok, err)
+	}
+}
+
+func TestTryLockFileLocksAnOpenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	open := func() *os.File {
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	first, second := open(), open()
+	if ok, err := TryLockFile(first); !ok || err != nil {
+		t.Fatalf("first = %v, %v", ok, err)
+	}
+	if ok, err := TryLockFile(second); ok || err != nil {
+		t.Fatalf("second = %v, %v; want busy", ok, err)
+	}
+	_ = first.Close()
+	if ok, err := TryLockFile(second); !ok || err != nil {
+		t.Fatalf("after closing the first = %v, %v", ok, err)
 	}
 }

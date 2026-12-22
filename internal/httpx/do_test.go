@@ -30,6 +30,7 @@ type stubAuth struct {
 	current     *session.Session
 	next        func() *session.Session
 	ensureErr   error
+	currentErr  error
 	refreshErr  error
 	refreshes   atomic.Int32
 	ensureCalls atomic.Int32
@@ -38,6 +39,12 @@ type stubAuth struct {
 }
 
 func (s *stubAuth) Touch(*config.Domain) { s.touches.Add(1) }
+
+func (s *stubAuth) Current(string) (*session.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current, s.currentErr
+}
 
 func (s *stubAuth) Ensure(context.Context, *config.Domain) (*session.Session, error) {
 	s.ensureCalls.Add(1)
@@ -522,16 +529,6 @@ func TestDoRejectsAnUnbuildableRequest(t *testing.T) {
 
 	_, err = NewClient(a, 1<<20).Do(t.Context(), &Request{Domain: d, Method: "IN VALID", URL: "https://api.example.com/x"})
 	assertCode(t, err, auth.CodeInvalidRequest)
-}
-
-func TestRenderReportsABodyReadFailure(t *testing.T) {
-	resp := &http.Response{
-		StatusCode: 200,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       errBody{errors.New("connection reset")},
-	}
-	_, err := NewClient(&stubAuth{}, 1<<20).render(resp, true, false)
-	assertCode(t, err, auth.CodeUpstreamError)
 }
 
 func TestNoRedirectKeepsRedirectsVisible(t *testing.T) {

@@ -12,6 +12,10 @@ import (
 	"albauth/internal/logx"
 )
 
+// maxSizeLimit is 1 TiB: beyond any use, and far below where the
+// arithmetic on a limit could overflow.
+const maxSizeLimit = 1 << 40
+
 var (
 	nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
@@ -45,9 +49,17 @@ func (c *Config) validate(requireDomain bool) []string {
 		problems = append(problems, fmt.Sprintf(
 			"settings.storage: %q is not one of auto, keyring, file", c.Settings.Storage))
 	}
-	if c.Settings.MaxResponseBytes < 0 {
-		problems = append(problems, fmt.Sprintf(
-			"settings.max_response_bytes: must not be negative (got %d)", c.Settings.MaxResponseBytes))
+	for _, limit := range []struct {
+		name  string
+		bytes int64
+	}{
+		{"max_response_bytes", int64(c.Settings.MaxResponseBytes)},
+		{"max_saved_response_bytes", c.Settings.MaxSavedResponseBytes},
+	} {
+		if limit.bytes < 0 || limit.bytes > maxSizeLimit {
+			problems = append(problems, fmt.Sprintf(
+				"settings.%s: must be between 0 and %d (got %d)", limit.name, int64(maxSizeLimit), limit.bytes))
+		}
 	}
 	if _, err := logx.ParseLevel(c.Settings.LogLevel); err != nil {
 		problems = append(problems, "settings.log_level: "+err.Error())

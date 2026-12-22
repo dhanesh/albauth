@@ -292,6 +292,9 @@ type httpResponse struct {
 	Headers          map[string]string `json:"headers"`
 	Body             string            `json:"body"`
 	Truncated        bool              `json:"truncated"`
+	TotalBytes       int64             `json:"total_bytes"`
+	BodyFile         string            `json:"body_file"`
+	BodyFileError    string            `json:"body_file_error"`
 	Authenticated    bool              `json:"authenticated"`
 	ReloginPerformed bool              `json:"relogin_performed"`
 }

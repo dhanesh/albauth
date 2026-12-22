@@ -377,6 +377,23 @@ func TestAuthLogoutFailures(t *testing.T) {
 		map[string]any{"domain": "internal-api"}), auth.CodeStorageUnavailable)
 }
 
+func TestAuthLogoutDeletesSavedResponses(t *testing.T) {
+	h := newHarness(t)
+	forgotten := ""
+	h.deps.ForgetResponses = func(name string) error { forgotten = name; return nil }
+	call(t, h, ToolAuthLogout, map[string]any{"domain": "internal-api"})
+	if forgotten != "internal-api" {
+		t.Fatalf("forgot responses of %q", forgotten)
+	}
+
+	h.deps.ForgetResponses = func(string) error { return errors.New("disk") }
+	assertCode(t, callErr(t, h, ToolAuthLogout,
+		map[string]any{"domain": "internal-api", "clear_browser_profile": true}), auth.CodeStorageUnavailable)
+	if *h.cleared != "internal-api" {
+		t.Fatal("the failure kept the browser profile from being cleared too")
+	}
+}
+
 func TestAuthLogoutWithoutAProfileCleaner(t *testing.T) {
 	h := newHarness(t)
 	h.deps.ClearBrowserProfile = nil
