@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1](https://github.com/dhanesh/albauth/compare/v0.4.0...v0.4.1) (2026-12-22)
+
+
+### Fixes
+
+* ignore a reissued session cookie from before the current login ([#12](https://github.com/dhanesh/albauth/issues/12)) ([d8d0a2f](https://github.com/dhanesh/albauth/commit/d8d0a2f5e95c8e216a31d91cde9a1cf1613bbe97))
+* save oversized responses to a file instead of cutting them off ([#11](https://github.com/dhanesh/albauth/issues/11)) ([eee06f9](https://github.com/dhanesh/albauth/commit/eee06f916679825200b61bb1631ed4c0eacbb709))
+
 ## [0.4.0](https://github.com/dhanesh/albauth/compare/v0.3.0...v0.4.0) (2026-08-26)
 
 
