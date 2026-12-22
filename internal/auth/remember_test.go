@@ -22,6 +22,16 @@ type writeFailingStore struct {
 func (w *writeFailingStore) Set(string, *session.Session) error { return w.err }
 func (w *writeFailingStore) Delete(string) error                { return w.err }
 
+// sentWith is the session a request would have been sent with: the one stored
+// now, or an empty one when the store cannot be read.
+func sentWith(m *Manager) *session.Session {
+	s, err := m.store.Get("api")
+	if err != nil {
+		return &session.Session{}
+	}
+	return s
+}
+
 func storedSession(t *testing.T, store session.Store) *session.Session {
 	t.Helper()
 	s, err := store.Get("api")
@@ -36,7 +46,7 @@ func TestRememberStoresAReissuedSessionCookie(t *testing.T) {
 	_ = store.Set("api", &session.Session{Cookies: albCookies("old"), AcquiredAt: now})
 	m, log := newManager(t, nil, store)
 
-	m.Remember(loginDomain(), "api.example.com", []*http.Cookie{
+	m.Remember(loginDomain(), "api.example.com", sentWith(m), []*http.Cookie{
 		{Name: prefix + "-0", Value: "new-0", MaxAge: 600, HttpOnly: true},
 		{Name: "app_csrf", Value: "not-a-session-cookie"},
 	})
@@ -63,7 +73,7 @@ func TestRememberLeavesTheStoreAloneWhenNothingChanges(t *testing.T) {
 	t.Run("no stored session", func(t *testing.T) {
 		store := session.NewMemoryStore()
 		m, _ := newManager(t, nil, store)
-		m.Remember(loginDomain(), "api.example.com", []*http.Cookie{{Name: prefix + "-0", Value: "v"}})
+		m.Remember(loginDomain(), "api.example.com", sentWith(m), []*http.Cookie{{Name: prefix + "-0", Value: "v"}})
 		if _, err := store.Get("api"); !errors.Is(err, session.ErrNotFound) {
 			t.Fatalf("Get = %v, want nothing stored after a logout", err)
 		}
@@ -73,7 +83,7 @@ func TestRememberLeavesTheStoreAloneWhenNothingChanges(t *testing.T) {
 		inner := session.NewMemoryStore()
 		_ = inner.Set("api", &session.Session{Cookies: albCookies("v")})
 		m, log := newManager(t, nil, &writeFailingStore{Store: inner, err: errors.New("read-only")})
-		m.Remember(loginDomain(), "api.example.com", []*http.Cookie{
+		m.Remember(loginDomain(), "api.example.com", sentWith(m), []*http.Cookie{
 			{Name: prefix + "-0", Value: "v-0", Expires: now.Add(time.Hour)},
 			{Name: prefix + "-7", MaxAge: -1},
 		})
@@ -87,7 +97,7 @@ func TestRememberDeletesTheSessionWhenEveryCookieIsCleared(t *testing.T) {
 	store := session.NewMemoryStore()
 	_ = store.Set("api", &session.Session{Cookies: albCookies("v")})
 	m, _ := newManager(t, nil, store)
-	m.Remember(loginDomain(), "api.example.com", []*http.Cookie{
+	m.Remember(loginDomain(), "api.example.com", sentWith(m), []*http.Cookie{
 		{Name: prefix + "-0", MaxAge: -1},
 		{Name: prefix + "-1", Expires: now.Add(-time.Hour)},
 	})
@@ -109,7 +119,7 @@ func TestRememberWarnsOnAStorageFailure(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			m, log := newManager(t, nil, tc.store)
-			m.Remember(loginDomain(), "api.example.com", []*http.Cookie{tc.set})
+			m.Remember(loginDomain(), "api.example.com", sentWith(m), []*http.Cookie{tc.set})
 			if len(log.lines) != 1 || !strings.Contains(log.lines[0], "refreshed its session cookie") {
 				t.Fatalf("log = %v, want one warning", log.lines)
 			}
@@ -207,5 +217,42 @@ func TestTouchLogsAStoreThatRefusesTheWrite(t *testing.T) {
 	m.Touch(loginDomain())
 	if len(log.lines) != 1 || !strings.Contains(log.lines[0], "last used") {
 		t.Fatalf("log = %q", log.lines)
+	}
+}
+
+// A response can arrive after the session it was sent with is gone: the user
+// logged out and in again, perhaps as someone else, while it was in flight. Its
+// reissued cookie belongs to the old login and must not reach the new one.
+func TestRememberIgnoresAResponseFromAnEarlierLogin(t *testing.T) {
+	store := session.NewMemoryStore()
+	earlier := &session.Session{Cookies: albCookies("first"), AcquiredAt: now.Add(-time.Hour)}
+	_ = store.Set("api", &session.Session{Cookies: albCookies("second"), AcquiredAt: now})
+	m, log := newManager(t, nil, store)
+
+	m.Remember(loginDomain(), "api.example.com", earlier, []*http.Cookie{
+		{Name: prefix + "-0", Value: "first-reissued", MaxAge: 600},
+	})
+
+	if got := storedSession(t, store).Cookies[0].Value; got != "second-0" {
+		t.Fatalf("cookie -0 = %q, want the new login's cookie left alone", got)
+	}
+	if slices.Contains(log.secrets, "first-reissued") {
+		t.Fatal("the ignored value was handled as part of the session")
+	}
+}
+
+// A cleared cookie from an earlier login must not log the new one out either.
+func TestRememberIgnoresACookieDeletionFromAnEarlierLogin(t *testing.T) {
+	store := session.NewMemoryStore()
+	earlier := &session.Session{Cookies: albCookies("first"), AcquiredAt: now.Add(-time.Hour)}
+	_ = store.Set("api", &session.Session{Cookies: albCookies("second"), AcquiredAt: now})
+	m, _ := newManager(t, nil, store)
+
+	m.Remember(loginDomain(), "api.example.com", earlier, []*http.Cookie{
+		{Name: prefix + "-0", MaxAge: -1}, {Name: prefix + "-1", MaxAge: -1},
+	})
+
+	if got := len(storedSession(t, store).Cookies); got != 2 {
+		t.Fatalf("%d cookie(s) left, want the new login untouched", got)
 	}
 }

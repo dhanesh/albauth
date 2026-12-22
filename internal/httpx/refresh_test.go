@@ -205,3 +205,49 @@ func TestTheResponseThatTriggersAReLoginIsNotRemembered(t *testing.T) {
 		t.Fatalf("remembered %d response(s), want none", len(a.remembered))
 	}
 }
+
+// A reissued cookie is handed over together with the session the request was
+// sent with, so the store can tell a response from an earlier login apart:
+// the first session for an ordinary request, the new one after a re-login.
+func TestAReissuedCookieIsHandedOverWithTheSessionThatWasSent(t *testing.T) {
+	const o2 = "_oauth2_proxy"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(o2); err != nil || c.Value == "stale" {
+			http.Redirect(w, r, "https://idp.example.com/authorize", http.StatusFound)
+			return
+		}
+		w.Header().Add("Set-Cookie", o2+"=reissued; Path=/; Max-Age=600")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	d := &config.Domain{
+		Name: "api", BaseURL: srv.URL, CookieNamePrefix: o2, IDPHostnames: []string{"idp.example.com"},
+		AllowMethods: []string{"GET"}, TimeoutSeconds: 5, LoginTimeoutSeconds: 5,
+	}
+
+	t.Run("an ordinary request", func(t *testing.T) {
+		first := sessionFrom(map[string]string{o2: "valid"})
+		a := &stubAuth{current: first}
+		if _, err := NewClient(a, 1<<20).Do(t.Context(), &Request{Domain: d, Method: "GET", URL: srv.URL + "/x"}); err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		if len(a.sentWith) != 1 || a.sentWith[0] != first {
+			t.Fatalf("handed over with %v, want the session the request was sent with", a.sentWith)
+		}
+	})
+
+	t.Run("the request sent again after a re-login", func(t *testing.T) {
+		fresh := sessionFrom(map[string]string{o2: "fresh"})
+		a := &stubAuth{
+			current: sessionFrom(map[string]string{o2: "stale"}),
+			next:    func() *session.Session { return fresh },
+		}
+		if _, err := NewClient(a, 1<<20).Do(t.Context(), &Request{Domain: d, Method: "GET", URL: srv.URL + "/x"}); err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		if len(a.sentWith) != 1 || a.sentWith[0] != fresh {
+			t.Fatalf("handed over with %v, want the session from the re-login", a.sentWith)
+		}
+	})
+}

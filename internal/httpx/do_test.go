@@ -35,6 +35,7 @@ type stubAuth struct {
 	refreshes   atomic.Int32
 	ensureCalls atomic.Int32
 	remembered  [][]*http.Cookie
+	sentWith    []*session.Session
 	touches     atomic.Int32
 }
 
@@ -71,10 +72,11 @@ func (s *stubAuth) Refresh(context.Context, *config.Domain, *session.Session) (*
 
 // Remember records what it was handed and merges it the way auth.Manager does,
 // so the next Ensure returns the refreshed session.
-func (s *stubAuth) Remember(d *config.Domain, host string, set []*http.Cookie) {
+func (s *stubAuth) Remember(d *config.Domain, host string, used *session.Session, set []*http.Cookie) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.remembered = append(s.remembered, set)
+	s.sentWith = append(s.sentWith, used)
 	if updated, changed := auth.ApplySetCookies(s.current, set, d.CookieNamePrefix, host, time.Now()); changed {
 		s.current = updated
 	}

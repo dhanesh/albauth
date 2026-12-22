@@ -16,6 +16,12 @@ import (
 // an ordinary response. Unless that value reaches the store, albauth keeps
 // sending the old one until the proxy stops accepting it.
 //
+// used is the session the request was sent with. If the stored session comes
+// from a different login by now — the user logged out and in again, perhaps as
+// someone else, while the response was on its way — the response is ignored:
+// its cookie belongs to the earlier login, and merging it would make later
+// requests run as that login.
+//
 // set is the response's Set-Cookie entries and host the request's host, used
 // as the domain of a cookie that names none. Only cookies in the domain's
 // session family are considered. The merge runs against the session stored
@@ -27,7 +33,7 @@ import (
 // has already reached the application, and failing it would invite the caller
 // to send a write twice. The old session stays in place and works as long as
 // the proxy still accepts it.
-func (m *Manager) Remember(d *config.Domain, host string, set []*http.Cookie) {
+func (m *Manager) Remember(d *config.Domain, host string, used *session.Session, set []*http.Cookie) {
 	release, ok := m.tryAcquire(d.Name)
 	if !ok {
 		// A login or another update holds the domain; its session wins.
@@ -43,6 +49,10 @@ func (m *Manager) Remember(d *config.Domain, host string, set []*http.Cookie) {
 	if err != nil {
 		m.log.Warn("domain %s: the proxy refreshed its session cookie but the stored session could not be read: %v",
 			d.Name, storageError(err))
+		return
+	}
+	if !current.AcquiredAt.Equal(used.AcquiredAt) {
+		m.log.Debug("domain %s: a response from before the current login reissued a session cookie, which was not kept", d.Name)
 		return
 	}
 	updated, changed := ApplySetCookies(current, set, d.CookieNamePrefix, host, m.now())
