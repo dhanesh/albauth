@@ -525,7 +525,9 @@ func TestAnUnusableDirectoryIsReported(t *testing.T) {
 	if _, _, err := s.Save("api", strings.NewReader("x"), always); err == nil {
 		t.Fatal("Save should report that it cannot create its directory")
 	}
-	if err := s.Forget("api"); err == nil {
+	// Windows reports a path below a regular file as not found, which Forget
+	// rightly reads as nothing saved, so only Unix has an error to report.
+	if err := s.Forget("api"); err == nil && runtime.GOOS != "windows" {
 		t.Fatal("Forget should report that it cannot open its directory")
 	}
 }
