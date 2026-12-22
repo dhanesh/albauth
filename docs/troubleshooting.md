@@ -309,7 +309,8 @@ session as compromised: `albauth auth logout <domain>` and log in again.
 
 **The request exceeded `timeout_seconds` (default 30).**
 
-Authentication is fine; the API itself is slow.
+Authentication is fine; the API itself is slow. If the request was a write, check
+whether it was applied before sending it again.
 
 ```toml
 [[domain]]
@@ -328,6 +329,9 @@ flow.
 DNS failure, connection refused, TLS failure, or a network the machine cannot
 reach. Check with `curl -v` from the same machine — if `curl` cannot reach it,
 albauth will not either.
+
+If the connection broke before an answer came, a write may still have been
+applied, so check before sending it again.
 
 ---
 

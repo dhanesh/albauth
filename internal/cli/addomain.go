@@ -224,13 +224,15 @@ func (a *app) configRemoveDomain(args []string) error {
 	fmt.Fprintf(a.env.Stdout, "removed domain %q from %s\n", name, path)
 
 	// A session for a domain that no longer exists cannot be used and cannot be
-	// inspected, so leaving it in the keychain is just litter.
+	// inspected, so leaving it in the keychain is just litter. Nor can its saved
+	// responses be logged out of any more.
 	if !*keepSession {
 		if rt, buildErr := a.build(); buildErr == nil {
 			if err := rt.mgr.Logout(name); err == nil {
 				fmt.Fprintf(a.env.Stdout, "deleted its stored session\n")
 			}
 			rt.deps.Client.ForgetCookies(name)
+			return rt.forgetResponses(name)
 		}
 	}
 	return nil

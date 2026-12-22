@@ -381,8 +381,12 @@ Global section (all optional):
 storage = "auto"
 
 # Max response body returned to the model, in bytes. Default 1048576 (1 MiB).
-# Larger bodies are truncated with a clear marker.
+# A larger body is saved whole to a file (§8.1.2). 0 means no limit.
 max_response_bytes = 1048576
+
+# Max response body saved to a file, in bytes. Default 268435456 (256 MiB).
+# 0 turns saving off.
+max_saved_response_bytes = 268435456
 
 # "error" | "warn" | "info" | "debug". Written to stderr ONLY. Default "info".
 log_level = "info"
@@ -600,11 +604,19 @@ Result content (a single `text` block containing JSON):
 }
 ```
 
+- Returned headers are limited to 256 KiB in all. The largest are left out
+  until the rest fit, and `headers_omitted` counts them; it is absent when none
+  were. The request itself fails only over Go's own limit of 10 MiB.
+- A connection that fails or times out during the body is **not** a tool error,
+  whatever the size: the status is returned with what arrived,
+  `"truncated": true` and `body_file_error`.
+- When no response arrives at all, the hint for a write (not
+  `GET`/`HEAD`/`OPTIONS`) says it may already have been applied.
 - Strip `Set-Cookie` from returned headers. A session cookie the proxy
   reissued is kept in the session store instead (§5.3); its value never
   appears in the result.
-- If body exceeds `max_response_bytes`, truncate and set `"truncated": true`,
-  appending `\n…[truncated: N bytes total]` to the body.
+- If body exceeds `max_response_bytes`, save all of it to a file and return a
+  preview with `"truncated": true` (§8.1.2).
 - Non-2xx is **not** a tool error — return the status and body so the model can
   reason about it. Only transport/auth/config failures are tool errors.
 
@@ -650,6 +662,40 @@ When there is a suggestion, the hint says to ask the user before `add_domain`
   and only after a yes call `add_domain` with `name`, `base_url` and any
   `idp_hostnames`. For `answered_401` it also says the host may instead be an
   API that wants its own credential.
+
+#### 8.1.2 Oversized responses
+
+A body over `max_response_bytes` is streamed, whole, to
+`<state dir>/responses/<domain>/<random>.body`. The result has
+`"truncated": true`, `body_file` (the path), `total_bytes`, and at most the
+first 4 KiB in `body`, followed by a marker.
+
+- The file holds the raw bytes of the body. `body_base64` describes the preview
+  only. Text is never cut inside a character.
+- **All or nothing.** A body over `max_saved_response_bytes`, a dropped
+  connection or a failed write leaves no file. That is *not* a tool error: the
+  application has answered, perhaps to a write, so the status is returned with
+  the first `max_response_bytes` of the body and `body_file_error`. Reading
+  stops at the limit.
+- **The server controls only the file's contents.** The name is random, the
+  extension fixed, the mode `0600` in a `0700` directory. A domain name or a
+  symlink cannot lead outside `responses`.
+- A domain keeps at most 4 × `max_saved_response_bytes`, and all domains
+  together 16 ×, and the oldest files make room for a new one. A file less than
+  10 minutes old never does, since its path has only just been handed out: the
+  new response is then not saved, and nothing is deleted. Downloads in progress
+  come on top of these limits. A file is deleted after 24 h
+  (checked at every save, at `serve` start and hourly while it runs), at logout
+  and by `config remove-domain` without `--keep-session`. A download holds
+  a lock on its partial file, so one left by a killed process is recognised and
+  deleted at the next save or check.
+- A download that outlives a logout leaves no file, even if the domain is logged
+  in again by then: once the file is in place, the stored session must still be
+  the one the request used.
+- `body_file_error` is albauth's own wording, never the server's.
+- `max_saved_response_bytes = 0` turns saving off: the body is cut at
+  `max_response_bytes`, the rest discarded, and `\n…[truncated: N bytes total]`
+  appended.
 
 ### 8.2 `auth_login`
 
@@ -799,7 +845,7 @@ unconfigured host that appears to sit behind a login (§8.1.1).
 | `resend_required` | a write (not `GET`/`HEAD`/`OPTIONS`) was judged unauthenticated by a `401` or an HTML `401`/`403`, not an IdP redirect; the re-login ran but the write was not sent again | session was refreshed; the write may already have been applied — resend only if repeating it is safe |
 | `storage_unavailable` | keyring required but absent, or session too large for it | set `storage = "file"` (or `"auto"` when too large) |
 | `storage_insecure` | session file mode not 0600 | `chmod 600 <path>` |
-| `upstream_timeout` | request exceeded `timeout_seconds` | — |
+| `upstream_timeout` | no response within `timeout_seconds` | for a write: it may already have been applied |
 | `config_invalid` | startup validation failed, or `add_domain`'s result would not validate / could not be written | list every problem |
 
 ---
@@ -864,6 +910,7 @@ internal/auth/
 internal/httpx/
   client.go                 # per-domain client, cookie jar, no-follow redirects
   do.go                     # request → detect → relogin → retry-once
+internal/respfile/          # oversized response bodies on disk (§8.1.2)
 internal/mcpserver/
   server.go                 # tool registration, stdio wiring
   tools.go                  # the tool handlers

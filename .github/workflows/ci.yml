@@ -39,3 +39,18 @@ jobs:
           path: .loop/cover.out
           if-no-files-found: ignore
           retention-days: 7
+
+  # Locking, renaming and deleting open files behave differently on Windows, and
+  # the gate above only compiles for it.
+  windows:
+    name: Windows file handling
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go test ./internal/flock ./internal/respfile ./internal/httpx

@@ -54,7 +54,7 @@ arrived rather than of a tool's behaviour:
 - Query parameters, merged with any already in the URL
 - An application `Cookie` header merged with the session cookie, not replacing it
 - Binary responses returned intact as base64 with `body_base64: true`
-- Oversized responses truncated with the real total reported
+- Oversized responses saved whole to a private file, with a preview inline
 
 ---
 
@@ -127,7 +127,7 @@ streaming APIs. `http_request` is request/response; there is no upgrade path.
 
 **Server-sent events and streaming responses.** The body is read to completion
 before returning, so a long-lived stream blocks until `timeout_seconds` and then
-fails. This includes LLM proxies that stream tokens.
+returns what arrived, marked `truncated`. This includes LLM proxies that stream tokens.
 
 **Application credentials that rotate.** Headers are static configuration. A
 token in `[domain.headers]` with a short life has to be replaced by hand; there

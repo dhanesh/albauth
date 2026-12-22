@@ -320,6 +320,106 @@ func TestAuthLogoutClearsTheBrowserProfile(t *testing.T) {
 	}
 }
 
+func TestAuthLogoutDeletesSavedResponses(t *testing.T) {
+	f := newFixture(t, "")
+	saved := filepath.Join(f.stateDir, "responses", "internal-api", "x.body")
+	if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run(t, "auth", "logout", "internal-api"); code != 0 {
+		t.Fatalf("exit code = %d: %s", code, f.err())
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatal("logging out left the domain's saved responses on disk")
+	}
+}
+
+func TestServeDeletesExpiredResponses(t *testing.T) {
+	f := newFixture(t, "")
+	saved := filepath.Join(f.stateDir, "responses", "long-gone-domain", "x.body")
+	if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(saved, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run(t, "serve"); code != 0 {
+		t.Fatalf("exit code = %d: %s", code, f.err())
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatal("an expired response survived a server start")
+	}
+}
+
+// The last domain of a config cannot be removed, so there has to be another.
+const secondDomain = "\n[[domain]]\nname = \"other\"\nbase_url = \"https://other.example.com\"\n"
+
+// Once its domain is gone from the config, a saved response can no longer be
+// logged out of.
+func TestRemoveDomainDeletesSavedResponses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flags []string
+		kept  bool
+	}{"default": {nil, false}, "keep session": {[]string{"--keep-session"}, true}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, secondDomain)
+			saved := filepath.Join(f.stateDir, "responses", "internal-api", "x.body")
+			if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(saved, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if code := f.run(t, append([]string{"config", "remove-domain", "internal-api"}, tc.flags...)...); code != 0 {
+				t.Fatalf("exit code = %d: %s", code, f.err())
+			}
+			if _, err := os.Stat(saved); (err == nil) != tc.kept {
+				t.Fatalf("saved response exists = %v, want %v", err == nil, tc.kept)
+			}
+		})
+	}
+}
+
+func TestRemoveDomainReportsAResponseRemovalFailure(t *testing.T) {
+	f := newFixture(t, secondDomain)
+	if err := os.MkdirAll(f.stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.stateDir, "responses"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run(t, "config", "remove-domain", "internal-api"); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
+func TestAuthLogoutReportsAResponseRemovalFailure(t *testing.T) {
+	f := newFixture(t, "")
+	if err := os.MkdirAll(f.stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the directory belongs cannot be opened as one.
+	if err := os.WriteFile(filepath.Join(f.stateDir, "responses"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(f.stateDir, "browser", "internal-api")
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run(t, "auth", "logout", "--clear-browser-profile", "internal-api"); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatal("the failure kept the browser profile from being deleted too")
+	}
+}
+
 func TestAuthImport(t *testing.T) {
 	f := newFixture(t, "")
 	f.env.Stdin = strings.NewReader(

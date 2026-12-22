@@ -298,9 +298,42 @@ session the first one stored.
 
 The largest response body handed back to the model. Default `1048576` (1 MiB).
 
-Longer bodies are truncated, marked `"truncated": true`, and given a marker
-naming the real total. Set to `0` for no limit — but a model reading a
-hundred-megabyte response is rarely what you want.
+A longer body is saved whole to a local file. The result is marked
+`"truncated": true` and carries the file's path in `body_file`, its size in
+`total_bytes`, and the first 4 KiB in `body` as a preview.
+
+**Changed:** `0` used to be treated as the default.
+
+Set to `0` for no limit: every body is returned inline, however large, and
+nothing is saved. Be careful with that on a server you do not trust, because
+the whole body is then held in memory.
+
+### `max_saved_response_bytes`
+
+The largest response body saved to a file. Default `268435456` (256 MiB), at
+most 1 TiB.
+
+A body over this limit is not saved, not even in part. The result then keeps
+its status and the first `max_response_bytes` of the body, and
+`body_file_error` says what happened. The same goes for a connection that drops
+or a disk that fills up part-way. The download has to finish within the
+domain's `timeout_seconds`, so a large response may need that raised too.
+
+The files are in `responses/<domain>/` in the state directory, next to
+`sessions.json`:
+
+- They are readable by you only (`0600`, in a `0700` directory) and never
+  executable. On Windows they inherit the protection of `%LOCALAPPDATA%`.
+- They hold whatever the API returned, **unencrypted**. They are deleted after
+  24 hours, and when you log out of the domain or remove it. A running server
+  checks every hour; if none is running, they go when the next one starts.
+- Each domain keeps at most four times this limit, and all domains together
+  sixteen times, not counting downloads still running. The oldest make room for
+  new ones, except that a file is safe for its first 10 minutes. If there is
+  still no room, the new response is not saved and `body_file_error` says so.
+
+Set to `0` to keep responses off the disk. The part of a body over
+`max_response_bytes` is then discarded, with a marker naming the real total.
 
 ### `log_level`
 

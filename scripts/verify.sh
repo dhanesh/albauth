@@ -153,7 +153,7 @@ if [ -s skill/albauth/SKILL.md ]; then
     grep -q "$TOOL" skill/albauth/SKILL.md \
       || fail "the agent skill never mentions the $TOOL tool"
   done
-  for FIELD in body_base64 relogin_performed truncated suggestion; do
+  for FIELD in body_base64 relogin_performed truncated headers_omitted body_file body_file_error total_bytes suggestion; do
     grep -q "$FIELD" skill/albauth/SKILL.md \
       || fail "the agent skill never mentions the $FIELD response field"
   done

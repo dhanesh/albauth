@@ -266,6 +266,19 @@ for entry in "${CHECKS[@]}"; do
   esac
 done
 
+# An oversized response must reach the caller whole, in a file. No application
+# here reliably answers with more than the default 1 MiB, so lower the cap.
+step "oversized responses"
+SMALL="$WORK/small-cap.toml"
+{ printf '[settings]\nmax_response_bytes = 1000\n\n'
+  sed '/^\[settings\]/,/^\[\[/{/^\[\[/!d;}' "$SANDBOX/.albauth.toml"; } >"$SMALL"
+result=$(ALBAUTH_CONFIG="$SMALL" ALBAUTH_HOME="$SANDBOX" python3 mcp_call.py "$ALB" http_request \
+  '{"url": "/bytes/65536", "domain": "echo"}' 2>&1 | head -3 | tr '\n' ' ')
+case "$result" in
+  status=2*" file=whole bytes=65536 ") pass "echo saved to a file" "$result" ;;
+  *) fail "echo saved to a file" "expected the whole body in a file: $result" ;;
+esac
+
 # ----------------------------------------------------------------- 5. verdict
 step "verdict"
 if [ ${#FAILURES[@]} -eq 0 ]; then

@@ -167,7 +167,7 @@ match = ["*.example.com"]`,
 		{
 			name:   "negative max_response_bytes",
 			toml:   "[[domain]]\nname=\"api\"\nbase_url=\"https://api.example.com\"\n[settings]\nmax_response_bytes = -1",
-			wantIn: "must not be negative",
+			wantIn: "must be between 0",
 		},
 		{
 			name:   "unknown log level",

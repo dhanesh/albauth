@@ -13,14 +13,16 @@ import (
 
 // Default values applied to any domain field the user leaves unset.
 const (
-	DefaultLoginProbePath     = "/"
-	DefaultCookieNamePrefix   = "AWSELBAuthSessionCookie"
-	DefaultTimeoutSeconds     = 30
-	DefaultLoginTimeoutSecs   = 180
-	DefaultMaxResponseBytes   = 1048576
-	DefaultLogLevel           = "info"
-	DefaultStorage            = StorageAuto
-	DefaultImportedSessionTTL = 8 * 60 * 60 // seconds; see `auth import`
+	DefaultLoginProbePath   = "/"
+	DefaultCookieNamePrefix = "AWSELBAuthSessionCookie"
+	DefaultTimeoutSeconds   = 30
+	DefaultLoginTimeoutSecs = 180
+	DefaultMaxResponseBytes = 1048576
+	// DefaultMaxSavedResponseBytes is the largest body saved to a file.
+	DefaultMaxSavedResponseBytes = 256 << 20
+	DefaultLogLevel              = "info"
+	DefaultStorage               = StorageAuto
+	DefaultImportedSessionTTL    = 8 * 60 * 60 // seconds; see `auth import`
 )
 
 // Storage backend selectors for the [settings] storage key.
@@ -69,7 +71,10 @@ type Domain struct {
 type Settings struct {
 	Storage          string `toml:"storage"`
 	MaxResponseBytes int    `toml:"max_response_bytes"`
-	LogLevel         string `toml:"log_level"`
+	// MaxSavedResponseBytes bounds a body saved to a file because it is over
+	// MaxResponseBytes. Zero turns saving off.
+	MaxSavedResponseBytes int64  `toml:"max_saved_response_bytes"`
+	LogLevel              string `toml:"log_level"`
 }
 
 // Config is a parsed and defaulted configuration file.
@@ -197,9 +202,9 @@ func Load(path string) (*Config, error) {
 func LoadServing(path string) (*Config, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- path is user-supplied by design
 	if errors.Is(err, fs.ErrNotExist) {
-		cfg := &Config{Path: path}
+		cfg := newConfig(path)
 		cfg.applyDefaults()
-		return cfg, nil
+		return &cfg, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
@@ -211,11 +216,10 @@ func LoadServing(path string) (*Config, error) {
 func Parse(data []byte, path string) (*Config, error) { return parse(data, path, true) }
 
 func parse(data []byte, path string, requireDomain bool) (*Config, error) {
-	var cfg Config
+	cfg := newConfig(path)
 	if _, err := toml.Decode(string(data), &cfg); err != nil {
 		return nil, &Error{Path: path, Problems: []string{"parse error: " + err.Error()}}
 	}
-	cfg.Path = path
 	cfg.applyDefaults()
 	problems := cfg.Validate()
 	if !requireDomain {
@@ -227,12 +231,19 @@ func parse(data []byte, path string, requireDomain bool) (*Config, error) {
 	return &cfg, nil
 }
 
+// newConfig holds the defaults of the settings where zero is a choice of its
+// own. They are set before decoding, because afterwards an explicit 0 and a
+// missing key look the same.
+func newConfig(path string) Config {
+	return Config{Path: path, Settings: Settings{
+		MaxResponseBytes:      DefaultMaxResponseBytes,
+		MaxSavedResponseBytes: DefaultMaxSavedResponseBytes,
+	}}
+}
+
 func (c *Config) applyDefaults() {
 	if c.Settings.Storage == "" {
 		c.Settings.Storage = DefaultStorage
-	}
-	if c.Settings.MaxResponseBytes == 0 {
-		c.Settings.MaxResponseBytes = DefaultMaxResponseBytes
 	}
 	if c.Settings.LogLevel == "" {
 		c.Settings.LogLevel = DefaultLogLevel
